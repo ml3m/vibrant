@@ -95,6 +95,7 @@ pub struct LineBuffer {
     vertices: Buffer,
     indices: Buffer,
     scalar: Buffer,
+    radius_scale: Buffer,
     length: Buffer,
     offset: Buffer,
 
@@ -116,6 +117,9 @@ pub struct LineBuffer {
 
     binding_prepare: BindGroup,
     binding_render: BindGroup,
+    // Bind group for voxelization (occupancy & populate): same layout as
+    // `binding_render` but with `radius_scale` at binding 7 instead of `scalar`.
+    binding_voxelize: BindGroup,
     // The single merged group for the ray-marcher (`render/trace.wgsl`). Kept
     // separate from `binding_render` because the voxelization compute pipelines
     // bind `binding_render` next to `VoxelIndexBuffer::layout_write`, and folding
@@ -279,6 +283,12 @@ impl LineBuffer {
             mapped_at_creation: false,
         });
 
+        let radius_scale = gpu.device().create_buffer_init(&BufferInitDescriptor {
+            label,
+            contents: bytemuck::cast_slice(&vec![1.0f32; n_vertices as usize]),
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+        });
+
         let materials = gpu.device().create_buffer_init(&BufferInitDescriptor {
             label,
             contents: bytemuck::cast_slice(&materials),
@@ -333,6 +343,22 @@ impl LineBuffer {
             ],
         );
 
+        let binding_voxelize = gpu.binding(
+            "LineVoxelize",
+            &Self::layout_render(gpu),
+            vec![
+                indices.as_entire_binding(),
+                vertices.as_entire_binding(),
+                length.as_entire_binding(),
+                offset.as_entire_binding(),
+                materials.as_entire_binding(),
+                settings_buffer.as_entire_binding(),
+                transform.as_entire_binding(),
+                radius_scale.as_entire_binding(),
+                BindingResource::TextureView(&colormap_view),
+            ],
+        );
+
         let occupancy = OccupancyBuffer::new(gpu, volume);
         let voxel_index = VoxelIndexBuffer::new(gpu, volume, index_buffer_size);
 
@@ -345,6 +371,7 @@ impl LineBuffer {
             vertices,
             indices,
             scalar,
+            radius_scale,
             length,
             offset,
 
@@ -362,6 +389,7 @@ impl LineBuffer {
             line_starts,
             binding_prepare,
             binding_render,
+            binding_voxelize,
             binding_trace: None,
 
             n_vertices,
@@ -419,6 +447,11 @@ impl LineBuffer {
                 ],
                 self.occupancy.pyramid().binding_entries(9),
                 self.occupancy.count().binding_entries(11),
+                // LINE_RADIUS_SCALE at binding 13
+                vec![BindGroupEntry {
+                    binding: 13,
+                    resource: self.radius_scale.as_entire_binding(),
+                }],
                 vec![
                     BindGroupEntry {
                         binding: 17,
@@ -476,6 +509,10 @@ impl LineBuffer {
 
     pub fn binding_render(&self) -> &BindGroup {
         &self.binding_render
+    }
+
+    pub fn binding_voxelize(&self) -> &BindGroup {
+        &self.binding_voxelize
     }
 
     pub fn binding_trace(&self) -> &BindGroup {
@@ -652,10 +689,10 @@ impl LineBuffer {
 
     /// The single merged bind group for the tractography ray-marcher
     /// (`render/trace.wgsl`): everything from `layout_render` (0..8) plus the
-    /// occupancy textures (9..12) and the voxel index `OFFSET` / `INDEX` buffers
-    /// (17, 18), so the fragment shader needs only one group. Binding numbers
-    /// 13..16 are intentionally left free (they used to hold the removed line
-    /// occlusion volumes).
+    /// occupancy textures (9..12), radius_scale at binding 13, and the voxel
+    /// index `OFFSET` / `INDEX` buffers (17, 18), so the fragment shader needs
+    /// only one group. Binding numbers 14..16 are intentionally left free (they
+    /// used to hold the removed line occlusion volumes).
     ///
     /// Deliberately distinct from `layout_render`: the voxelization compute
     /// pipelines bind `layout_render` alongside `VoxelIndexBuffer::layout_write`,
@@ -694,6 +731,17 @@ impl LineBuffer {
                     // Occupancy - Density (9, 10) / Count (11, 12)
                     MipTexture3D::<R32Float>::layout_entries(9),
                     MipTexture3D::<R32Uint>::layout_entries(11),
+                    // LINE_RADIUS_SCALE at binding 13
+                    vec![BindGroupLayoutEntry {
+                        binding: 13,
+                        visibility,
+                        ty: BindingType::Buffer {
+                            ty: BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    }],
                     vec![
                         // Voxel index - Offset
                         BindGroupLayoutEntry {
@@ -715,6 +763,10 @@ impl LineBuffer {
         self.n_vertices
     }
 
+    pub fn radius_scale(&self) -> &Buffer {
+        &self.radius_scale
+    }
+
     pub fn set_scalar(&mut self, gpu: &Gpu, scalar: TrackScalarFile) {
         if let Some(line) = self
             .settings
@@ -734,6 +786,7 @@ impl Drop for LineBuffer {
         self.vertices.destroy();
         self.indices.destroy();
         self.scalar.destroy();
+        self.radius_scale.destroy();
         self.length.destroy();
         self.offset.destroy();
         self.materials.destroy();

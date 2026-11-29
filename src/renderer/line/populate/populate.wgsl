@@ -23,7 +23,6 @@ var<workgroup> WORKGROUP_OFFSET: u32;
 fn main(@builtin(local_invocation_index) local: u32) {
     let n_indices = LINE_LENGTH;
     let scale = f32(TRACTOGRAPHY.volume);
-    let radius = TRACTOGRAPHY.radius;
 
     var offset = 0u;
 
@@ -44,7 +43,8 @@ fn main(@builtin(local_invocation_index) local: u32) {
             let v0 = unpack_vertex_scale(LINE_VERTEX[index + 0], scale);
             let v1 = unpack_vertex_scale(LINE_VERTEX[index + 1], scale);
 
-            voxelize(index, v0, v1, radius);
+            let seg_radius = segment_radius(index);
+            voxelize(index, v0, v1, seg_radius);
         }
     }
 }

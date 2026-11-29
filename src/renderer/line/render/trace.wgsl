@@ -17,7 +17,16 @@ use vertex;
 @group(0) @binding(9) var DENSITY: texture_3d<f32>;
 @group(0) @binding(10) var SAMPLER: sampler;
 @group(0) @binding(11) var COUNT: texture_3d<u32>;
-// 13..16 intentionally free (removed line occlusion volumes).
+@group(0) @binding(13) var<storage, read> LINE_RADIUS_SCALE: array<f32>;
+// 14..16 intentionally free (removed line occlusion volumes).
+
+// Returns the effective radius for the segment starting at `index`.
+// Uses the max of both endpoint scale factors to avoid pinching.
+fn segment_radius(index: u32) -> f32 {
+    let scale0 = LINE_RADIUS_SCALE[index];
+    let scale1 = LINE_RADIUS_SCALE[index + 1];
+    return RADIUS * max(scale0, scale1);
+}
 @group(0) @binding(17) var<storage> OFFSET: array<u32>;
 @group(0) @binding(18) var<storage> INDEX: array<u32>;
 
@@ -200,7 +209,8 @@ fn visit(voxel: vec3<u32>, position: vec3<f32>, direction: vec3<f32>, increment:
 
         let v0 = LINE_VERTEX[index];
 
-        let local = capsule_intersection(position, direction, v0.xyz, LINE_VERTEX[index + 1].xyz, RADIUS);
+        let seg_radius = segment_radius(index);
+        let local = capsule_intersection(position, direction, v0.xyz, LINE_VERTEX[index + 1].xyz, seg_radius);
         let intersection = base + local;
 
         if (intersection < hit.distance && is_kept(v0.w)) {
@@ -248,7 +258,8 @@ fn shade(hit: Hit) -> vec3<f32> {
         height
     ));
 
-    let normal = normalize((pa - height * delta) / RADIUS);
+    let seg_radius = segment_radius(hit.index);
+    let normal = normalize((pa - height * delta) / seg_radius);
 
     let use_original_normal = (is_start && height == 0.0) || (is_end && height == 1.0);
     let normal_smooth = select(orthonormalize(normal, tangent), normal, use_original_normal);

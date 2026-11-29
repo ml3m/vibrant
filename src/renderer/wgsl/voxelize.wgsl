@@ -1,5 +1,15 @@
 use vertex;
 
+@group(1) @binding(7) var<storage, read> LINE_RADIUS_SCALE: array<f32>;
+
+// Returns the effective radius for the segment starting at `index`.
+// Uses the max of both endpoint scale factors to avoid pinching.
+fn segment_radius(index: u32) -> f32 {
+    let scale0 = LINE_RADIUS_SCALE[index];
+    let scale1 = LINE_RADIUS_SCALE[index + 1];
+    return TRACTOGRAPHY.radius * max(scale0, scale1);
+}
+
 // Visits every voxel touched by the capsule of `radius` around v0-v1. Works in
 // a frame where x is the segment's major axis, sweeping one x-slab at a time.
 fn voxelize(index: u32, v0: Vertex, v1: Vertex, radius: f32) {

@@ -73,7 +73,7 @@ impl LineOccupancyPipeline {
         let n = line.occupancy().pyramid().resolution().div_ceil(4);
 
         pass.set_bind_group(0, line.occupancy().binding_write(), &[]);
-        pass.set_bind_group(1, line.binding_render(), &[]);
+        pass.set_bind_group(1, line.binding_voxelize(), &[]);
         pass.set_bind_group(2, asset.tractography.binding(), &[]);
 
         pass.set_pipeline(&self.voxelize);

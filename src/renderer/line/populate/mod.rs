@@ -69,7 +69,7 @@ impl LinePopulatePipeline {
 
         pass.set_pipeline(&self.populate);
         pass.set_bind_group(0, line.voxel_index().binding_write(), &[]);
-        pass.set_bind_group(1, line.binding_render(), &[]);
+        pass.set_bind_group(1, line.binding_voxelize(), &[]);
         pass.set_bind_group(2, asset.tractography.binding(), &[]);
         pass.dispatch_workgroups(settings.workgroups, 1, 1);
     }
