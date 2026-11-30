@@ -20,12 +20,9 @@ use vertex;
 @group(0) @binding(13) var<storage, read> LINE_RADIUS_SCALE: array<f32>;
 // 14..16 intentionally free (removed line occlusion volumes).
 
-// Returns the effective radius for the segment starting at `index`.
-// Uses the max of both endpoint scale factors to avoid pinching.
-fn segment_radius(index: u32) -> f32 {
-    let scale0 = LINE_RADIUS_SCALE[index];
-    let scale1 = LINE_RADIUS_SCALE[index + 1];
-    return RADIUS * max(scale0, scale1);
+// Returns the effective radius for the vertex at `index`.
+fn vertex_radius(index: u32) -> f32 {
+    return RADIUS * LINE_RADIUS_SCALE[index];
 }
 @group(0) @binding(17) var<storage> OFFSET: array<u32>;
 @group(0) @binding(18) var<storage> INDEX: array<u32>;
@@ -208,9 +205,12 @@ fn visit(voxel: vec3<u32>, position: vec3<f32>, direction: vec3<f32>, increment:
         let index = INDEX[offset + i];
 
         let v0 = LINE_VERTEX[index];
+        let v1 = LINE_VERTEX[index + 1];
 
-        let seg_radius = segment_radius(index);
-        let local = capsule_intersection(position, direction, v0.xyz, LINE_VERTEX[index + 1].xyz, seg_radius);
+        let ra = vertex_radius(index);
+        let rb = vertex_radius(index + 1);
+
+        let local = rounded_cone_intersection(position, direction, v0.xyz, v1.xyz, ra, rb);
         let intersection = base + local;
 
         if (intersection < hit.distance && is_kept(v0.w)) {
@@ -258,8 +258,9 @@ fn shade(hit: Hit) -> vec3<f32> {
         height
     ));
 
-    let seg_radius = segment_radius(hit.index);
-    let normal = normalize((pa - height * delta) / seg_radius);
+    let ra = vertex_radius(hit.index + 0);
+    let rb = vertex_radius(hit.index + 1);
+    let normal = rounded_cone_normal(position, v0.xyz, v1.xyz, ra, rb);
 
     let use_original_normal = (is_start && height == 0.0) || (is_end && height == 1.0);
     let normal_smooth = select(orthonormalize(normal, tangent), normal, use_original_normal);
