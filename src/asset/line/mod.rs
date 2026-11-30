@@ -283,9 +283,25 @@ impl LineBuffer {
             mapped_at_creation: false,
         });
 
+        let radius_scales: Vec<f32> = files
+            .iter()
+            .flat_map(|file| {
+                file.lines().iter().flat_map(|line| {
+                    let n = line.len();
+                    (0..n).map(move |i| {
+                        if n <= 1 {
+                            1.0f32
+                        } else {
+                            0.6f32 + 1.4f32 * (i as f32 / (n - 1) as f32)
+                        }
+                    })
+                })
+            })
+            .collect();
+
         let radius_scale = gpu.device().create_buffer_init(&BufferInitDescriptor {
             label,
-            contents: bytemuck::cast_slice(&vec![1.0f32; n_vertices as usize]),
+            contents: bytemuck::cast_slice(&radius_scales),
             usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
         });
 
@@ -776,7 +792,26 @@ impl LineBuffer {
             gpu.queue()
                 .write_buffer(&self.scalar, line.offset * 4, cast_slice(scalar.values()));
 
+            let scales: Vec<f32> = scalar
+                .values()
+                .iter()
+                .map(|&s| 0.4 + 1.6 * s.clamp(0.0, 1.0))
+                .collect();
+            gpu.queue()
+                .write_buffer(&self.radius_scale, line.offset * 4, cast_slice(&scales));
+
             line.color_mode = LineColorMode::Scalar
+        }
+    }
+
+    pub fn set_radius_scale(&mut self, gpu: &Gpu, scalar: &TrackScalarFile) {
+        if let Some(line) = self
+            .settings
+            .iter_mut()
+            .find(|x| scalar.name().contains(&x.name))
+        {
+            gpu.queue()
+                .write_buffer(&self.radius_scale, line.offset * 4, cast_slice(scalar.values()));
         }
     }
 }

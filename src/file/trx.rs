@@ -72,6 +72,11 @@ pub fn load(file: File) -> (Vec<LineFile>, Vec<TrackScalarFile>) {
         vec![0, points.len()]
     };
 
+    let radius_scalar = dpv
+        .remove("radius")
+        .or_else(|| dpv.remove("width"))
+        .map(|v| ("radius".to_string(), v));
+
     let active_scalar = dpv
         .remove("fa")
         .map(|v| ("fa".to_string(), v))
@@ -109,6 +114,13 @@ pub fn load(file: File) -> (Vec<LineFile>, Vec<TrackScalarFile>) {
             ));
         }
 
+        if let Some((r_name, r_vals)) = radius_scalar {
+            scalar_files.push(TrackScalarFile::new(
+                &format!("{base_name}.{r_name}"),
+                r_vals,
+            ));
+        }
+
         line_files.push(LineFile::new(base_name, lines));
     } else {
         let mut assigned: HashSet<usize> = HashSet::new();
@@ -140,6 +152,21 @@ pub fn load(file: File) -> (Vec<LineFile>, Vec<TrackScalarFile>) {
                 ));
             }
 
+            if let Some((ref r_name, ref r_vals)) = radius_scalar {
+                let mut group_radii = Vec::new();
+                for &idx in &indices {
+                    let start = offsets[idx];
+                    let end = offsets.get(idx + 1).copied().unwrap_or(points.len()).min(points.len());
+                    if end <= r_vals.len() {
+                        group_radii.extend_from_slice(&r_vals[start..end]);
+                    }
+                }
+                scalar_files.push(TrackScalarFile::new(
+                    &format!("{bundle_name}.{r_name}"),
+                    group_radii,
+                ));
+            }
+
             line_files.push(LineFile::new(bundle_name, group_lines));
         }
 
@@ -164,6 +191,21 @@ pub fn load(file: File) -> (Vec<LineFile>, Vec<TrackScalarFile>) {
                 scalar_files.push(TrackScalarFile::new(
                     &format!("{bundle_name}.{s_name}"),
                     normalize_scalars(&unassigned_scalars),
+                ));
+            }
+
+            if let Some((ref r_name, ref r_vals)) = radius_scalar {
+                let mut unassigned_radii = Vec::new();
+                for &idx in &unassigned_indices {
+                    let start = offsets[idx];
+                    let end = offsets.get(idx + 1).copied().unwrap_or(points.len()).min(points.len());
+                    if end <= r_vals.len() {
+                        unassigned_radii.extend_from_slice(&r_vals[start..end]);
+                    }
+                }
+                scalar_files.push(TrackScalarFile::new(
+                    &format!("{bundle_name}.{r_name}"),
+                    unassigned_radii,
                 ));
             }
 

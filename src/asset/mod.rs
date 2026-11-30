@@ -119,7 +119,11 @@ impl Asset {
         FileStage::on_track_scalars(|track_scalars| {
             if let Some(line) = &mut self.line {
                 for scalar in track_scalars {
-                    line.set_scalar(gpu, scalar);
+                    if scalar.name().contains("radius") || scalar.name().contains("width") {
+                        line.set_radius_scale(gpu, &scalar);
+                    } else {
+                        line.set_scalar(gpu, scalar);
+                    }
                 }
 
                 self.changed = true;
