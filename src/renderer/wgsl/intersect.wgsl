@@ -35,6 +35,68 @@ fn capsule_intersection(ro: vec3<f32>, rd: vec3<f32>, pa: vec3<f32>, pb: vec3<f3
     return 1E6;
 }
 
+// Truncated cone with spherical end caps (Groß & Gumhold 2021, Quilez)
+// Ray-casts a rounded cone connecting sphere(pa, ra) to sphere(pb, rb).
+fn rounded_cone_intersection(ro: vec3<f32>, rd: vec3<f32>, pa: vec3<f32>, pb: vec3<f32>, ra: f32, rb: f32) -> f32
+{
+    let rr = ra - rb;
+    if (abs(rr) < 1E-5) {
+        return capsule_intersection(ro, rd, pa, pb, ra);
+    }
+
+    let ba = pb - pa;
+    let oa = ro - pa;
+    let ob = ro - pb;
+
+    let m0 = dot(ba, ba);
+    let m1 = dot(ba, oa);
+    let m2 = dot(ba, rd);
+    let m3 = dot(rd, oa);
+    let m5 = dot(oa, oa);
+    let m9 = m0 - rr * rr;
+
+    var t_min = 1E6;
+
+    // Body (conical frustum)
+    let k2 = m9 - m2 * m2;
+    let k1 = m9 * m3 - m1 * m2 + m2 * rr * ra;
+    let k0 = m9 * m5 - m1 * m1 + 2.0 * m1 * rr * ra - m0 * ra * ra;
+
+    let h = k1 * k1 - k2 * k0;
+    if (h >= 0.0 && abs(k2) > 1E-6) {
+        let t = (-k1 - sqrt(h)) / k2;
+        let y = m1 - ra * rr + t * m2;
+        if (y > 0.0 && y < m9 && t > 0.0) {
+            t_min = t;
+        }
+    }
+
+    // Cap at pa (sphere of radius ra)
+    let h1 = m3 * m3 - m5 + ra * ra;
+    if (h1 >= 0.0) {
+        let t1 = -m3 - sqrt(h1);
+        let y1 = m1 - ra * rr + t1 * m2;
+        if (t1 > 0.0 && y1 <= 0.0 && t1 < t_min) {
+            t_min = t1;
+        }
+    }
+
+    // Cap at pb (sphere of radius rb)
+    let m6 = dot(rd, ob);
+    let m7 = dot(ob, ob);
+    let h2 = m6 * m6 - m7 + rb * rb;
+    if (h2 >= 0.0) {
+        let t2 = -m6 - sqrt(h2);
+        let y2 = m1 - ra * rr + t2 * m2;
+        if (t2 > 0.0 && y2 >= m9 && t2 < t_min) {
+            t_min = t2;
+        }
+    }
+
+    return t_min;
+}
+
+
 // https://iquilezles.org/articles/intersectors/
 // Rounded cone intersection (iRoundedCone) - ORIGINAL QUILEZ EQUATION
 // Returns vec4<f32>(t, normal) for hit, vec4<f32>(-1.0) for miss.
