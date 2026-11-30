@@ -103,3 +103,39 @@ fn unpermute(v: vec3<i32>, axes: vec3<u32>) -> vec3<i32> {
     result[axes.z] = v.z;
     return result;
 }
+
+// https://iquilezles.org/articles/distfunctions/
+// Round cone SDF (sdRoundCone) for arbitrary endpoints.
+// Returns signed distance to the surface of a rounded cone.
+// Positive = outside, zero = on surface, negative = inside.
+fn sdRoundCone(p: vec3<f32>, a: vec3<f32>, b: vec3<f32>, r1: f32, r2: f32) -> f32 {
+    let ba = b - a;
+    let pa = p - a;
+
+    let l2 = dot(ba, ba);
+    let rr = r1 - r2;
+
+    let y = dot(pa, ba);
+    let z = y - l2;
+
+    let x2 = dot(pa * l2 - ba * y, pa * l2 - ba * y);
+    let y2 = y * y * l2;
+    let z2 = z * z * l2;
+
+    let k = sign(rr) * rr * rr * x2;
+
+    let il2 = 1.0 / l2;
+
+    // Region 1: near endpoint b (past the end of the frustum)
+    if (sign(z) * z2 > k) {
+        return sqrt(x2 + z2) * il2 - r2;
+    }
+
+    // Region 2: near endpoint a (before start of frustum)
+    if (sign(y) * y2 < k) {
+        return sqrt(x2 + y2) * il2 - r1;
+    }
+
+    // Region 3: on the conical frustum body
+    return (sqrt(x2 * rr * rr * il2) + y * rr) * il2 - r1;
+}
