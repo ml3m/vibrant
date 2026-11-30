@@ -96,6 +96,39 @@ fn rounded_cone_intersection(ro: vec3<f32>, rd: vec3<f32>, pa: vec3<f32>, pb: ve
     return t_min;
 }
 
+// Analytical surface normal for rounded cone (truncated cone with spherical end caps)
+fn rounded_cone_normal(p: vec3<f32>, pa: vec3<f32>, pb: vec3<f32>, ra: f32, rb: f32) -> vec3<f32> {
+    let rr = ra - rb;
+    let ba = pb - pa;
+    let m0 = dot(ba, ba);
+    let l = sqrt(m0);
+    if (l < 1E-6) {
+        return normalize(p - pa);
+    }
+    let u = ba / l;
+
+    let oa = p - pa;
+    let y = dot(oa, ba) - ra * rr;
+    let m9 = m0 - rr * rr;
+
+    if (y <= 0.0) {
+        return normalize(p - pa);
+    }
+    if (y >= m9) {
+        return normalize(p - pb);
+    }
+
+    let z = dot(oa, u);
+    let r_perp = oa - z * u;
+    let rho = length(r_perp);
+    let radial = select(vec3<f32>(0.0), r_perp / rho, rho > 1E-6);
+
+    let sin_alpha = rr / l;
+    let cos_alpha = sqrt(max(m9, 0.0)) / l;
+
+    return normalize(cos_alpha * radial + sin_alpha * u);
+}
+
 
 // https://iquilezles.org/articles/intersectors/
 // Rounded cone intersection (iRoundedCone) - ORIGINAL QUILEZ EQUATION
