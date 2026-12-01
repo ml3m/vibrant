@@ -56,6 +56,7 @@ struct Hit {
     distance: f32,
     index: u32,
     position: vec3<f32>,
+    normal: vec3<f32>,
 }
 
 struct Fragment {
@@ -129,7 +130,7 @@ fn raymarch(origin: vec3<f32>, direction: vec3<f32>) -> Hit {
     let t_min = maximum(min(tMinBounds, tMaxBounds)) + 1E-5;
     let t_max = minimum(max(tMinBounds, tMaxBounds)) - 1E-5;
 
-    if (t_min >= t_max || t_max < 0.0) { return Hit(0.0, U32_MAX, vec3<f32>()); }
+    if (t_min >= t_max || t_max < 0.0) { return Hit(0.0, U32_MAX, vec3<f32>(), vec3<f32>()); }
 
     var t = max(t_min, 0.0);
     var mip = textureNumLevels(DENSITY) - 1;
@@ -189,14 +190,14 @@ fn raymarch(origin: vec3<f32>, direction: vec3<f32>) -> Hit {
         voxel[axis] = next[axis] + boundary[axis] - 1;
     }
 
-    return Hit(0.0, U32_MAX, vec3<f32>());
+    return Hit(0.0, U32_MAX, vec3<f32>(), vec3<f32>());
 }
 
 // Nearest kept hit inside `voxel`. Intersects from the voxel entry, not the ray
 // origin: the origin can be far away (narrow fov, orthographic), which wrecks
 // the capsule quadratic.
 fn visit(voxel: vec3<u32>, position: vec3<f32>, direction: vec3<f32>, increment: f32, distance: f32) -> Hit {
-    var hit = Hit(distance, U32_MAX, vec3<f32>());
+    var hit = Hit(distance, U32_MAX, vec3<f32>(), vec3<f32>());
 
     let count = textureLoad(COUNT, voxel, 0).x;
     if (count == 0) { return hit; }
@@ -208,13 +209,22 @@ fn visit(voxel: vec3<u32>, position: vec3<f32>, direction: vec3<f32>, increment:
         let index = INDEX[offset + i];
 
         let v0 = LINE_VERTEX[index];
+        let v1 = LINE_VERTEX[index + 1];
 
-        let seg_radius = segment_radius(index);
-        let local = capsule_intersection(position, direction, v0.xyz, LINE_VERTEX[index + 1].xyz, seg_radius);
-        let intersection = base + local;
+        // Independent endpoint radii for variable-width streamlines
+        let scale0 = LINE_RADIUS_SCALE[index];
+        let scale1 = LINE_RADIUS_SCALE[index + 1];
+        let ra = RADIUS * scale0;
+        let rb = RADIUS * scale1;
 
-        if (intersection < hit.distance && is_kept(v0.w)) {
-            hit = Hit(intersection, index, position + direction * local);
+        let result = iRoundedCone(position, direction, v0.xyz, v1.xyz, ra, rb);
+
+        // result.x = t, result.yzw = normal (or -1.0 for miss)
+        if (result.x >= 0.0) {
+            let intersection = base + result.x;
+            if (intersection < hit.distance && is_kept(v0.w)) {
+                hit = Hit(intersection, index, position + direction * result.x, result.yzw);
+            }
         }
     }
 
@@ -258,8 +268,8 @@ fn shade(hit: Hit) -> vec3<f32> {
         height
     ));
 
-    let seg_radius = segment_radius(hit.index);
-    let normal = normalize((pa - height * delta) / seg_radius);
+    // Use the normal returned by iRoundedCone (already in volume space)
+    let normal = hit.normal;
 
     let use_original_normal = (is_start && height == 0.0) || (is_end && height == 1.0);
     let normal_smooth = select(orthonormalize(normal, tangent), normal, use_original_normal);

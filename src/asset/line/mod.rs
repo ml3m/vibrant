@@ -224,6 +224,8 @@ impl LineBuffer {
             }))
             .collect();
 
+        let radius_values = vec![1.0f32; n_vertices as usize];
+
         let materials: Vec<u32> = files
             .iter()
             .enumerate()
@@ -244,7 +246,7 @@ impl LineBuffer {
             usage: BufferUsages::STORAGE,
         });
 
-        let line_starts = gpu.device().create_buffer_init(&BufferInitDescriptor {
+        let line_starts_buffer = gpu.device().create_buffer_init(&BufferInitDescriptor {
             label,
             contents: bytemuck::cast_slice(&line_starts),
             usage: BufferUsages::STORAGE,
@@ -285,7 +287,7 @@ impl LineBuffer {
 
         let radius_scale = gpu.device().create_buffer_init(&BufferInitDescriptor {
             label,
-            contents: bytemuck::cast_slice(&vec![1.0f32; n_vertices as usize]),
+            contents: bytemuck::cast_slice(&radius_values),
             usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
         });
 
@@ -318,7 +320,7 @@ impl LineBuffer {
                 settings_buffer.as_entire_binding(),
                 raw_vertices.as_entire_binding(),
                 line_ids.as_entire_binding(),
-                line_starts.as_entire_binding(),
+                line_starts_buffer.as_entire_binding(),
                 transform.as_entire_binding(),
             ],
         );
@@ -386,7 +388,7 @@ impl LineBuffer {
 
             raw_vertices,
             line_ids,
-            line_starts,
+            line_starts: line_starts_buffer,
             binding_prepare,
             binding_render,
             binding_voxelize,

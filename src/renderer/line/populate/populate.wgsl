@@ -43,8 +43,7 @@ fn main(@builtin(local_invocation_index) local: u32) {
             let v0 = unpack_vertex_scale(LINE_VERTEX[index + 0], scale);
             let v1 = unpack_vertex_scale(LINE_VERTEX[index + 1], scale);
 
-            let seg_radius = segment_radius(index);
-            voxelize(index, v0, v1, seg_radius);
+            voxelize(index, v0, v1);
         }
     }
 }

@@ -43,8 +43,7 @@ fn main(@builtin(local_invocation_index) local: u32) {
             let v0 = unpack_vertex_scale(LINE_VERTEX[index + 0], scale);
             let v1 = unpack_vertex_scale(LINE_VERTEX[index + 1], scale);
 
-            let seg_radius = segment_radius(index);
-            voxelize(index, v0, v1, seg_radius);
+            voxelize(index, v0, v1);
         }
     }
 }
@@ -61,19 +60,27 @@ fn visit_voxel(voxel: vec3<i32>, index: u32, v0: Vertex, v1: Vertex) {
         return;
     }
 
-    let radius = segment_radius(index);
-    let radius_clamp = max(TRACTOGRAPHY.smoothing, radius);
-    let radius_ratio = pow(radius / radius_clamp, 2.0);
+    // Compute effective radius for this segment (max of endpoints, clamped by smoothing)
+    let radii = segment_radii(index);
+    let max_radius = max(radii.x, radii.y);
+    let radius_clamp = max(TRACTOGRAPHY.smoothing, max_radius);
+    let radius_ratio = pow(max_radius / radius_clamp, 2.0);
 
     let p = vec3<f32>(voxel) + 0.5;
 
-    let delta = v1.xyz - v0.xyz;
+    // Rounded-cone SDF with equal endpoint radii = capsule SDF at radius_clamp
+    // Matches original Occupancy behaviour (commit ee858c2 used capsule with radius_clamp)
+    let sdf_round = sdRoundCone(p, v0.xyz, v1.xyz, radius_clamp, radius_clamp);
+
+    // Clipping-plane contribution from original implementation
     let pv0 = p - v0.xyz;
     let pv1 = p - v1.xyz;
+    let clip_sdf = max(
+        -dot(pv0, v0.clip),
+        dot(pv1, v1.clip)
+    );
 
-    let height = saturate(dot(pv0, delta) / dot(delta, delta));
-
-    let sdf = max(length(pv0 - delta * height) - radius_clamp, max(-dot(pv0, v0.clip), dot(pv1, v1.clip)));
+    let sdf = max(sdf_round, clip_sdf);
 
     let coverage = radius_ratio * saturate(0.5 - sdf);
 
