@@ -9,13 +9,44 @@ use crate::{
     controller::{
         components::UIComponents, icons, settings::Settings, widgets::util::UiResponseExtensions,
     },
+    gpu::Gpu,
     util::{ResponseExtentions, Tracked},
 };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SingleStreamlineMode {
+    Off,
+    Uniform,      // 1.0 -> 1.0
+    NormalTaper,  // 0.2 -> 3.0
+    ReverseTaper, // 3.0 -> 0.2
+}
+
+impl SingleStreamlineMode {
+    const ALL: [SingleStreamlineMode; 4] = [
+        SingleStreamlineMode::Off,
+        SingleStreamlineMode::Uniform,
+        SingleStreamlineMode::NormalTaper,
+        SingleStreamlineMode::ReverseTaper,
+    ];
+
+    fn label(&self) -> &'static str {
+        match self {
+            SingleStreamlineMode::Off => "Off (All Streamlines)",
+            SingleStreamlineMode::Uniform => "Uniform (1.0→1.0)",
+            SingleStreamlineMode::NormalTaper => "Normal Taper (0.2→3.0)",
+            SingleStreamlineMode::ReverseTaper => "Reverse Taper (3.0→0.2)",
+        }
+    }
+}
 
 #[derive(Debug)]
 pub struct TractographyWidget {
     changed: bool,
     visible: bool,
+    single_streamline_mode: SingleStreamlineMode,
+    single_streamline_index: usize,
+    /// Tracks whether the mode changed to Off (triggers auto-reset of single-streamline selection)
+    prev_mode_was_off: bool,
 }
 
 impl Tracked for TractographyWidget {
@@ -42,10 +73,15 @@ Scalar — values from the matching .tsf file, mapped through a colormap (e.g. F
         Self {
             visible: true,
             changed: false,
+            single_streamline_mode: SingleStreamlineMode::Off,
+            single_streamline_index: 0,
+            prev_mode_was_off: true, // Initially Off, so no transition to trigger
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, lines: &mut Option<LineBuffer>, settings: &mut Settings) {
+    pub fn show(&mut self, ui: &mut Ui, gpu: &Gpu, lines: &mut Option<LineBuffer>, settings: &mut Settings) {
+        // TEMPORARY DEBUGGING: Single streamline selection for rounded-cone/variable-radius investigation.
+        // Allows testing three taper configurations: Uniform (1.0→1.0), Normal Taper (0.2→3.0), Reverse Taper (3.0→0.2).
         let Some(lines) = lines else {
             ui.vertical_centered(|ui| {
                 ui.weak("Open .tck files using the [📂 open] button");
@@ -119,6 +155,10 @@ Scalar — values from the matching .tsf file, mapped through a colormap (e.g. F
                             line.color_mode = color_mode;
                         }
 
+                        // Keep original_settings in sync so the choice survives
+                        // reset_single_streamline_selection().
+                        lines.sync_original_settings();
+
                         self.track();
                     };
 
@@ -134,13 +174,91 @@ Scalar — values from the matching .tsf file, mapped through a colormap (e.g. F
                             line.color = color;
                         }
 
+                        // Keep original_settings in sync so the choice survives
+                        // reset_single_streamline_selection().
+                        lines.sync_original_settings();
+
                         self.track();
                     }
                 });
             });
 
+            // Single Streamline Selection for controlled visual testing
+            ui.separator();
+            ui.collapse("Single Streamline Selection", false, |ui| {
+                // Use original streamline count for the slider range, not the potentially-filtered count
+                let n_streamlines = lines.original_n_streamlines();
+
+                if n_streamlines == 0 {
+                    ui.weak("No streamlines loaded");
+                } else {
+                    // Mode selector
+                    ComboBox::from_id_salt("SingleStreamlineMode")
+                        .selected_text(self.single_streamline_mode.label())
+                        .width(ui.available_width())
+                        .show_ui(ui, |ui| {
+                            for mode in SingleStreamlineMode::ALL {
+                                ui.selectable_value(
+                                    &mut self.single_streamline_mode,
+                                    mode,
+                                    mode.label(),
+                                )
+                                .on_hover_text(match mode {
+                                    SingleStreamlineMode::Off => "Show all streamlines normally",
+                                    SingleStreamlineMode::Uniform => "Show one streamline with uniform radius (1.0→1.0)",
+                                    SingleStreamlineMode::NormalTaper => "Show one streamline with normal taper (0.2→3.0)",
+                                    SingleStreamlineMode::ReverseTaper => "Show one streamline with reverse taper (3.0→0.2)",
+                                });
+                            }
+                        })
+                        .response
+                        .help("Single Streamline Mode", "Select a single streamline to display with a specific taper configuration for visual debugging.");
+
+                    // Auto-reset when mode changes to Off (user switches to normal rendering)
+                    let mode_is_off = self.single_streamline_mode == SingleStreamlineMode::Off;
+                    if mode_is_off && !self.prev_mode_was_off {
+                        // Mode just changed from non-Off to Off - trigger reset
+                        lines.reset_single_streamline_selection(gpu);
+                        self.track();
+                    }
+                    self.prev_mode_was_off = mode_is_off;
+
+                    // Streamline index selector (only shown when not Off)
+                    if self.single_streamline_mode != SingleStreamlineMode::Off {
+                        ui.add(
+                            egui::DragValue::new(&mut self.single_streamline_index)
+                                .range(0..=(n_streamlines.saturating_sub(1)))
+                                .speed(1)
+                                .prefix("Streamline #")
+                        )
+                        .on_hover_text("Index of the streamline to isolate (0-based)");
+
+                        if ui.button("Apply").clicked() {
+                            let use_taper = self.single_streamline_mode != SingleStreamlineMode::Uniform;
+                            let reverse_taper = self.single_streamline_mode == SingleStreamlineMode::ReverseTaper;
+                            lines.select_single_streamline(gpu, self.single_streamline_index, use_taper, reverse_taper);
+                            self.track();
+                        }
+
+                        ui.weak(format!("Total streamlines: {}", n_streamlines));
+                    } else {
+                        // Mode is Off - show a "Reset" button to restore the full tractogram
+                        if ui.button("Reset").clicked() {
+                            lines.reset_single_streamline_selection(gpu);
+                            self.track();
+                        }
+                    }
+                }
+            });
+
         ScrollArea::new([false, true]).show(ui, |ui| {
+            let mut bundle_settings_changed = false;
             for line in lines.settings_mut() {
+                // Store original values to detect changes
+                let original_color_mode = line.color_mode;
+                let original_color = line.color;
+                let original_colormap = line.colormap;
+
                 ui.frame(|ui| {
                     let response = ui.collapse(&line.name, false, |_| {});
 
@@ -196,6 +314,19 @@ Scalar — values from the matching .tsf file, mapped through a colormap (e.g. F
                         }
                     });
                 });
+
+                // Check if any relevant setting changed
+                if line.color_mode != original_color_mode
+                    || line.color != original_color
+                    || line.colormap != original_colormap
+                {
+                    bundle_settings_changed = true;
+                }
+            }
+
+            // Sync original_settings after all changes are applied
+            if bundle_settings_changed {
+                lines.sync_original_settings();
             }
         });
     }

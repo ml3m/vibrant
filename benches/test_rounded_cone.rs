@@ -2,7 +2,6 @@
 // Runs on GPU and reads back results for verification.
 // Usage: cargo bench --bench test_rounded_cone
 
-use bytemuck::{Pod, Zeroable};
 use pollster::FutureExt;
 use vibrant::gpu::Gpu;
 use wgpu::{BindGroupLayoutDescriptor, BindGroupLayoutEntry, BindingType, BufferDescriptor, BufferUsages, ShaderStages};
@@ -32,10 +31,14 @@ use wgpu::{BindGroupLayoutDescriptor, BindGroupLayoutEntry, BindingType, BufferD
 //   [26:27] = _pad_end
 
 const NUM_SDF_TESTS: u32 = 10;
-const NUM_INTERSECT_TESTS: u32 = 14;
-const SDF_STRIDE: usize = 16;  // f32s per SDF test case
-const INTERSECT_STRIDE: usize = 28;  // f32s per Intersect test case
-const DEBUG_SIZE: u32 = 100;  // f32 elements
+const NUM_INTERSECT_TESTS: u32 = 14;           // CPU verification count (standard tests only)
+const NUM_INTERSECT_TESTS_ALLOC: u32 = 16;     // Buffer allocation count (includes diagnostic cases 30,31)
+const SDF_STRIDE: usize = 16;                  // f32s per SDF test case
+const INTERSECT_STRIDE: usize = 28;            // f32s per Intersect test case
+const DEBUG_SIZE: u32 = 140;                   // f32 elements (expanded for diagnostic cases)
+
+// Miss sentinel value (matches production iRoundedCone)
+const MISS_SENTINEL: f32 = 1e6;
 
 fn main() {
     // Initialize GPU
@@ -46,7 +49,7 @@ fn main() {
 
     // Create bind group layout
     let sdf_buffer_size = (NUM_SDF_TESTS as usize * SDF_STRIDE * std::mem::size_of::<f32>()) as u64;
-    let intersect_buffer_size = (NUM_INTERSECT_TESTS as usize * INTERSECT_STRIDE * std::mem::size_of::<f32>()) as u64;
+    let intersect_buffer_size = (NUM_INTERSECT_TESTS_ALLOC as usize * INTERSECT_STRIDE * std::mem::size_of::<f32>()) as u64;
     let debug_buffer_size = (DEBUG_SIZE as usize * std::mem::size_of::<f32>()) as u64;
 
     let bind_group_layout = gpu.device().create_bind_group_layout(&BindGroupLayoutDescriptor {
@@ -124,7 +127,7 @@ fn main() {
     // Create compute pipeline
     let pipeline = gpu.compute("test_rounded_cone", &pipeline_layout, &shader);
 
-    // Dispatch compute shader (enough workgroups to cover all test cases up to index 29)
+    // Dispatch compute shader (enough workgroups to cover all test cases up to index 31)
     let mut encoder = gpu.cmd();
     {
         let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -133,8 +136,8 @@ fn main() {
         });
         cpass.set_pipeline(&pipeline);
         cpass.set_bind_group(0, &bind_group, &[]);
-        // Dispatch 30 workgroups of 1 thread each to cover indices 0-29
-        cpass.dispatch_workgroups(30, 1, 1);
+        // Dispatch 32 workgroups of 1 thread each to cover indices 0-31 (includes diagnostic cases 30,31)
+        cpass.dispatch_workgroups(32, 1, 1);
     }
 
     gpu.submit(encoder);
@@ -181,7 +184,7 @@ fn main() {
     let intersect_expected = [
         (4.0, [0.0, 1.0, 0.0]),           // 0: eq.side - ray at x=0, hits capsule side at y=1, normal=(0,1,0)
         (4.0, [0.0, 1.0, 0.0]),           // 1: eq.capb - ray at x=2, hits hemisphere cap at y=1, normal=(0,1,0)
-        (-1.0, [0.0, 0.0, 0.0]),          // 2: eq.miss - ray at z=5, misses (normal garbage on miss)
+        (MISS_SENTINEL, [0.0, 0.0, 0.0]), // 2: eq.miss - ray at z=5, misses (returns 1e6 sentinel)
         (0.0, [0.0, 0.0, 0.0]),           // 3: eq.ang - ray at y=0 from x=3, starts on hemisphere surface at x=2, t=0, normal undefined
         (3.967204, [-0.25, 0.968246, 0.0]), // 4: inc.fru - tapered [0.5,1.5], ray at x=0: body hits at t≈3.967, normal≈(-0.25,0.968,0)
         (3.967204, [0.25, 0.968246, 0.0]),  // 5: dec.fru - tapered [1.5,0.5], ray at x=0: body hits at t≈3.967, normal≈(0.25,0.968,0)
@@ -253,8 +256,8 @@ fn main() {
         ];
         let normal_len = (normal[0]*normal[0] + normal[1]*normal[1] + normal[2]*normal[2]).sqrt();
 
-        // For MISS cases (t < 0) or t==0 (ray on surface), normal may be undefined; skip normal checks
-        let is_miss_or_on_surface = (got_t < 0.0 && expected_t < 0.0) || (got_t == 0.0 && expected_t == 0.0);
+        // For MISS cases (t == MISS_SENTINEL) or t==0 (ray on surface), normal may be undefined; skip normal checks
+        let is_miss_or_on_surface = (got_t == MISS_SENTINEL && expected_t == MISS_SENTINEL) || (got_t == 0.0 && expected_t == 0.0);
 
         // Check if normal points outward (only for hits with t > 0)
         let outward = if is_miss_or_on_surface { true } else { check_outward_normal(i, &normal, &expected_normal) };

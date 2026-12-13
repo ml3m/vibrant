@@ -82,6 +82,7 @@ impl Renderer {
         let repaint_after = self.ui.run(gpu, window, |ui| {
             controller.ui(
                 ui,
+                gpu,
                 &mut self.asset,
                 window.scale_factor() as f32,
                 self.surface

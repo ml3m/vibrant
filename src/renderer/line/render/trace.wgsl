@@ -18,7 +18,7 @@ use vertex;
 @group(0) @binding(10) var SAMPLER: sampler;
 @group(0) @binding(11) var COUNT: texture_3d<u32>;
 @group(0) @binding(13) var<storage, read> LINE_RADIUS_SCALE: array<f32>;
-// 14..16 intentionally free (removed line occlusion volumes).
+// 14: OFFSET, 15: INDEX (voxel index buffers)
 
 // Returns the effective radius for the segment starting at `index`.
 // Uses the max of both endpoint scale factors to avoid pinching.
@@ -27,8 +27,8 @@ fn segment_radius(index: u32) -> f32 {
     let scale1 = LINE_RADIUS_SCALE[index + 1];
     return RADIUS * max(scale0, scale1);
 }
-@group(0) @binding(17) var<storage> OFFSET: array<u32>;
-@group(0) @binding(18) var<storage> INDEX: array<u32>;
+@group(0) @binding(14) var<storage> OFFSET: array<u32>;
+@group(0) @binding(15) var<storage> INDEX: array<u32>;
 
 @group(1) @binding(0) var<uniform> ENVIRONMENT: Environment;
 @group(1) @binding(1) var BLUE_NOISE: texture_3d<f32>;
@@ -219,12 +219,16 @@ fn visit(voxel: vec3<u32>, position: vec3<f32>, direction: vec3<f32>, increment:
 
         let result = iRoundedCone(position, direction, v0.xyz, v1.xyz, ra, rb);
 
-        // result.x = t, result.yzw = normal (or -1.0 for miss)
-        if (result.x >= 0.0) {
-            let intersection = base + result.x;
-            if (intersection < hit.distance && is_kept(v0.w)) {
-                hit = Hit(intersection, index, position + direction * result.x, result.yzw);
-            }
+        // result.x = t, result.yzw = normal (or 1e6 for miss)
+        let local = result.x;
+        let intersection = base + local;
+
+        // Accept hit if it's a valid intersection (not the miss sentinel 1e6)
+        // and closer than current hit. No explicit local >= 0 check:
+        // negative local intersections from voxel-entry inside the endpoint
+        // are valid and restore the original capsule renderer's behavior.
+        if (local < 1e6 && intersection < hit.distance && is_kept(v0.w)) {
+            hit = Hit(intersection, index, position + direction * local, result.yzw);
         }
     }
 

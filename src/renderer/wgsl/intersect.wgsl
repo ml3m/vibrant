@@ -37,8 +37,10 @@ fn capsule_intersection(ro: vec3<f32>, rd: vec3<f32>, pa: vec3<f32>, pb: vec3<f3
 
 // https://iquilezles.org/articles/intersectors/
 // Rounded cone intersection (iRoundedCone) - ORIGINAL QUILEZ EQUATION
-// Returns vec4<f32>(t, normal) for hit, vec4<f32>(-1.0) for miss.
+// Returns vec4<f32>(t, normal) for hit, vec4<f32>(1e6, 0, 0, 0) for miss.
 // Direct translation from GLSL, preserving all original logic and conditions.
+// Miss sentinel changed to 1e6 (matching old capsule_intersection) so that
+// valid negative intersections are distinguishable from misses.
 fn iRoundedCone(ro: vec3<f32>, rd: vec3<f32>, pa: vec3<f32>, pb: vec3<f32>, ra: f32, rb: f32) -> vec4<f32> {
     let ba = pb - pa;
     let oa = ro - pa;
@@ -61,7 +63,7 @@ fn iRoundedCone(ro: vec3<f32>, rd: vec3<f32>, pa: vec3<f32>, pb: vec3<f32>, ra: 
 
     // Original: early exit if discriminant negative
     if (h < 0.0) {
-        return vec4<f32>(-1.0);
+        return vec4<f32>(1e6, 0.0, 0.0, 0.0);
     }
 
     // Original: body intersection (no k2 guard, no negative t check, early return)
@@ -79,7 +81,7 @@ fn iRoundedCone(ro: vec3<f32>, rd: vec3<f32>, pa: vec3<f32>, pb: vec3<f32>, ra: 
 
     // Original: if both caps miss
     if (max(h1, h2) < 0.0) {
-        return vec4<f32>(-1.0);
+        return vec4<f32>(1e6, 0.0, 0.0, 0.0);
     }
 
     // Original: cap at pa (radius ra)
@@ -99,5 +101,5 @@ fn iRoundedCone(ro: vec3<f32>, rd: vec3<f32>, pa: vec3<f32>, pb: vec3<f32>, ra: 
         }
     }
 
-    return vec4<f32>(-1.0);
+    return vec4<f32>(1e6, 0.0, 0.0, 0.0);
 }

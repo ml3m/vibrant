@@ -1100,4 +1100,253 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         DEBUG_BUFFER[84] = result_val.z;
         DEBUG_BUFFER[85] = result_val.w;
     }
+
+    // =============================================
+    // DIAGNOSTIC TEST CASES (indices 30-31)
+    // Inside endpoint sphere, oblique ray pointing outward
+    // Records full Quilez intermediate state
+    // =============================================
+
+    // Case 30: Inside cap A (ra=0.5), ray pointing away from body
+    // pa=(-2,0,0), pb=(2,0,0), ra=0.5, rb=1.5
+    // ro=(-2,0,0.3), rd=(-0.8,0,0.6)
+    if (i == 30u) {
+        let ro = vec3<f32>(-2.0, 0.0, 0.3);
+        let rd = vec3<f32>(-0.8, 0.0, 0.6);
+        let pa = vec3<f32>(-2.0, 0.0, 0.0);
+        let pb = vec3<f32>(2.0, 0.0, 0.0);
+        let ra = 0.5;
+        let rb = 1.5;
+
+        // Call ORIGINAL production function
+        let result = iRoundedCone(ro, rd, pa, pb, ra, rb);
+
+        // Recompute ALL intermediates for diagnostics (no new function)
+        let ba = pb - pa;
+        let oa = ro - pa;
+        let ob = ro - pb;
+
+        let rr = ra - rb;
+        let m0 = dot(ba, ba);
+        let m1 = dot(ba, oa);
+        let m2 = dot(ba, rd);
+        let m3 = dot(rd, oa);
+        let m5 = dot(oa, oa);
+        let m6 = dot(rd, ob);
+        let m7 = dot(ob, ob);
+
+        let d2 = m0 - rr * rr;
+        let k2 = d2 - m2 * m2;
+        let k1 = d2 * m3 - m1 * m2 + m2 * rr * ra;
+        let k0 = d2 * m5 - m1 * m1 + m1 * rr * ra * 2.0 - m0 * ra * ra;
+        let h = k1 * k1 - k0 * k2;
+
+        var t_body1: f32 = 0.0;
+        var t_body2: f32 = 0.0;
+        var y_body1: f32 = 0.0;
+        if (h >= 0.0 && k2 != 0.0) {
+            let sqrt_h = sqrt(h);
+            t_body1 = (-sqrt_h - k1) / k2;
+            t_body2 = ( sqrt_h - k1) / k2;
+            y_body1 = m1 - ra * rr + t_body1 * m2;
+        }
+
+        let h1 = m3 * m3 - m5 + ra * ra;
+        let h2 = m6 * m6 - m7 + rb * rb;
+
+        var t_capA_near: f32 = 0.0;
+        var t_capA_far: f32 = 0.0;
+        if (h1 > 0.0) {
+            let sqrt_h1 = sqrt(h1);
+            t_capA_near = -m3 - sqrt_h1;
+            t_capA_far  = -m3 + sqrt_h1;
+        }
+
+        var t_capB_near: f32 = 0.0;
+        var t_capB_far: f32 = 0.0;
+        if (h2 > 0.0) {
+            let sqrt_h2 = sqrt(h2);
+            t_capB_near = -m6 - sqrt_h2;
+            t_capB_far  = -m6 + sqrt_h2;
+        }
+
+        let inside_A = select(0u, 1u, length(oa) < ra);
+        let inside_B = select(0u, 1u, length(ob) < rb);
+
+        // Original Quilez: body branch selected immediately when y ∈ (0,d2) even if t<0
+        var branch: u32 = 0u;
+        if (h >= 0.0 && y_body1 > 0.0 && y_body1 < d2) {
+            branch = 1u; // body (matches original behavior)
+        }
+
+        // Store in INTERSECT_RESULTS (standard layout)
+        let idx = (i - 16u) * 28u;
+        INTERSECT_RESULTS[idx + 0u]  = ro.x;
+        INTERSECT_RESULTS[idx + 1u]  = ro.y;
+        INTERSECT_RESULTS[idx + 2u]  = ro.z;
+        INTERSECT_RESULTS[idx + 3u]  = 0.0;
+        INTERSECT_RESULTS[idx + 4u]  = rd.x;
+        INTERSECT_RESULTS[idx + 5u]  = rd.y;
+        INTERSECT_RESULTS[idx + 6u]  = rd.z;
+        INTERSECT_RESULTS[idx + 7u]  = 0.0;
+        INTERSECT_RESULTS[idx + 8u]  = pa.x;
+        INTERSECT_RESULTS[idx + 9u]  = pa.y;
+        INTERSECT_RESULTS[idx + 10u] = pa.z;
+        INTERSECT_RESULTS[idx + 11u] = 0.0;
+        INTERSECT_RESULTS[idx + 12u] = pb.x;
+        INTERSECT_RESULTS[idx + 13u] = pb.y;
+        INTERSECT_RESULTS[idx + 14u] = pb.z;
+        INTERSECT_RESULTS[idx + 15u] = 0.0;
+        INTERSECT_RESULTS[idx + 16u] = ra;
+        INTERSECT_RESULTS[idx + 17u] = rb;
+        INTERSECT_RESULTS[idx + 18u] = result.x;
+        INTERSECT_RESULTS[idx + 19u] = 0.0;
+        INTERSECT_RESULTS[idx + 20u] = result.y;
+        INTERSECT_RESULTS[idx + 21u] = result.z;
+        INTERSECT_RESULTS[idx + 22u] = result.w;
+        INTERSECT_RESULTS[idx + 23u] = 0.0;
+        INTERSECT_RESULTS[idx + 24u] = 0.0;
+        INTERSECT_RESULTS[idx + 25u] = 0.0;
+        INTERSECT_RESULTS[idx + 26u] = 0.0;
+        INTERSECT_RESULTS[idx + 27u] = 0.0;
+
+        // Store diagnostics in DEBUG_BUFFER at offset 100
+        let base = 100u;
+        DEBUG_BUFFER[base + 0u]  = 30.0;
+        DEBUG_BUFFER[base + 1u]  = k2;
+        DEBUG_BUFFER[base + 2u]  = h;
+        DEBUG_BUFFER[base + 3u]  = t_body1;
+        DEBUG_BUFFER[base + 4u]  = t_body2;
+        DEBUG_BUFFER[base + 5u]  = y_body1;
+        DEBUG_BUFFER[base + 6u]  = h1;
+        DEBUG_BUFFER[base + 7u]  = h2;
+        DEBUG_BUFFER[base + 8u]  = t_capA_near;
+        DEBUG_BUFFER[base + 9u]  = t_capA_far;
+        DEBUG_BUFFER[base + 10u] = t_capB_near;
+        DEBUG_BUFFER[base + 11u] = t_capB_far;
+        DEBUG_BUFFER[base + 12u] = f32(inside_A);
+        DEBUG_BUFFER[base + 13u] = f32(inside_B);
+        DEBUG_BUFFER[base + 14u] = f32(branch);
+        DEBUG_BUFFER[base + 15u] = result.x;
+        DEBUG_BUFFER[base + 16u] = select(0.0, 1.0, result.x >= 0.0);
+    }
+
+    // Case 31: Inside cap B (rb=1.5), ray pointing away from body
+    // pa=(-2,0,0), pb=(2,0,0), ra=0.5, rb=1.5
+    // ro=(2,0,1.0), rd=(0.8,0,0.6)
+    if (i == 31u) {
+        let ro = vec3<f32>(2.0, 0.0, 1.0);
+        let rd = vec3<f32>(0.8, 0.0, 0.6);
+        let pa = vec3<f32>(-2.0, 0.0, 0.0);
+        let pb = vec3<f32>(2.0, 0.0, 0.0);
+        let ra = 0.5;
+        let rb = 1.5;
+
+        let result = iRoundedCone(ro, rd, pa, pb, ra, rb);
+
+        let ba = pb - pa;
+        let oa = ro - pa;
+        let ob = ro - pb;
+
+        let rr = ra - rb;
+        let m0 = dot(ba, ba);
+        let m1 = dot(ba, oa);
+        let m2 = dot(ba, rd);
+        let m3 = dot(rd, oa);
+        let m5 = dot(oa, oa);
+        let m6 = dot(rd, ob);
+        let m7 = dot(ob, ob);
+
+        let d2 = m0 - rr * rr;
+        let k2 = d2 - m2 * m2;
+        let k1 = d2 * m3 - m1 * m2 + m2 * rr * ra;
+        let k0 = d2 * m5 - m1 * m1 + m1 * rr * ra * 2.0 - m0 * ra * ra;
+        let h = k1 * k1 - k0 * k2;
+
+        var t_body1: f32 = 0.0;
+        var t_body2: f32 = 0.0;
+        var y_body1: f32 = 0.0;
+        if (h >= 0.0 && k2 != 0.0) {
+            let sqrt_h = sqrt(h);
+            t_body1 = (-sqrt_h - k1) / k2;
+            t_body2 = ( sqrt_h - k1) / k2;
+            y_body1 = m1 - ra * rr + t_body1 * m2;
+        }
+
+        let h1 = m3 * m3 - m5 + ra * ra;
+        let h2 = m6 * m6 - m7 + rb * rb;
+
+        var t_capA_near: f32 = 0.0;
+        var t_capA_far: f32 = 0.0;
+        if (h1 > 0.0) {
+            let sqrt_h1 = sqrt(h1);
+            t_capA_near = -m3 - sqrt_h1;
+            t_capA_far  = -m3 + sqrt_h1;
+        }
+
+        var t_capB_near: f32 = 0.0;
+        var t_capB_far: f32 = 0.0;
+        if (h2 > 0.0) {
+            let sqrt_h2 = sqrt(h2);
+            t_capB_near = -m6 - sqrt_h2;
+            t_capB_far  = -m6 + sqrt_h2;
+        }
+
+        let inside_A = select(0u, 1u, length(oa) < ra);
+        let inside_B = select(0u, 1u, length(ob) < rb);
+
+        var branch: u32 = 0u;
+        if (h >= 0.0 && y_body1 > 0.0 && y_body1 < d2) {
+            branch = 1u;
+        }
+
+        let idx = (i - 16u) * 28u;
+        INTERSECT_RESULTS[idx + 0u]  = ro.x;
+        INTERSECT_RESULTS[idx + 1u]  = ro.y;
+        INTERSECT_RESULTS[idx + 2u]  = ro.z;
+        INTERSECT_RESULTS[idx + 3u]  = 0.0;
+        INTERSECT_RESULTS[idx + 4u]  = rd.x;
+        INTERSECT_RESULTS[idx + 5u]  = rd.y;
+        INTERSECT_RESULTS[idx + 6u]  = rd.z;
+        INTERSECT_RESULTS[idx + 7u]  = 0.0;
+        INTERSECT_RESULTS[idx + 8u]  = pa.x;
+        INTERSECT_RESULTS[idx + 9u]  = pa.y;
+        INTERSECT_RESULTS[idx + 10u] = pa.z;
+        INTERSECT_RESULTS[idx + 11u] = 0.0;
+        INTERSECT_RESULTS[idx + 12u] = pb.x;
+        INTERSECT_RESULTS[idx + 13u] = pb.y;
+        INTERSECT_RESULTS[idx + 14u] = pb.z;
+        INTERSECT_RESULTS[idx + 15u] = 0.0;
+        INTERSECT_RESULTS[idx + 16u] = ra;
+        INTERSECT_RESULTS[idx + 17u] = rb;
+        INTERSECT_RESULTS[idx + 18u] = result.x;
+        INTERSECT_RESULTS[idx + 19u] = 0.0;
+        INTERSECT_RESULTS[idx + 20u] = result.y;
+        INTERSECT_RESULTS[idx + 21u] = result.z;
+        INTERSECT_RESULTS[idx + 22u] = result.w;
+        INTERSECT_RESULTS[idx + 23u] = 0.0;
+        INTERSECT_RESULTS[idx + 24u] = 0.0;
+        INTERSECT_RESULTS[idx + 25u] = 0.0;
+        INTERSECT_RESULTS[idx + 26u] = 0.0;
+        INTERSECT_RESULTS[idx + 27u] = 0.0;
+
+        let base = 120u;
+        DEBUG_BUFFER[base + 0u]  = 31.0;
+        DEBUG_BUFFER[base + 1u]  = k2;
+        DEBUG_BUFFER[base + 2u]  = h;
+        DEBUG_BUFFER[base + 3u]  = t_body1;
+        DEBUG_BUFFER[base + 4u]  = t_body2;
+        DEBUG_BUFFER[base + 5u]  = y_body1;
+        DEBUG_BUFFER[base + 6u]  = h1;
+        DEBUG_BUFFER[base + 7u]  = h2;
+        DEBUG_BUFFER[base + 8u]  = t_capA_near;
+        DEBUG_BUFFER[base + 9u]  = t_capA_far;
+        DEBUG_BUFFER[base + 10u] = t_capB_near;
+        DEBUG_BUFFER[base + 11u] = t_capB_far;
+        DEBUG_BUFFER[base + 12u] = f32(inside_A);
+        DEBUG_BUFFER[base + 13u] = f32(inside_B);
+        DEBUG_BUFFER[base + 14u] = f32(branch);
+        DEBUG_BUFFER[base + 15u] = result.x;
+        DEBUG_BUFFER[base + 16u] = select(0.0, 1.0, result.x >= 0.0);
+    }
 }

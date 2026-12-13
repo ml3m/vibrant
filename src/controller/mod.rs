@@ -25,7 +25,7 @@ use crate::controller::widgets::{
     crop::CropWidget, masks::MasksWidget, rendering::RenderingWidget,
     tractography::TractographyWidget, volumes::VolumesWidget,
 };
-use crate::{asset::Asset, file::FileStage, gpu::warmup, surface::accumulate::AccumulationStatus};
+use crate::{asset::Asset, file::FileStage, gpu::warmup, gpu::Gpu, surface::accumulate::AccumulationStatus};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 enum Tab {
@@ -78,6 +78,7 @@ fn default_dock_state() -> DockState<Tab> {
 /// `egui_dock::DockArea` can dispatch to it without knowing about
 /// `Controller`'s fields.
 struct ControllerTabViewer<'a> {
+    gpu: &'a Gpu,
     asset: &'a mut Asset,
     camera: &'a mut Camera,
     settings: &'a mut Settings,
@@ -130,7 +131,7 @@ impl egui_dock::TabViewer for ControllerTabViewer<'_> {
             }
             Tab::Tractography => {
                 self.tractography_widget
-                    .show(ui, &mut self.asset.line, self.settings);
+                    .show(ui, &self.gpu, &mut self.asset.line, self.settings);
             }
             Tab::Rendering => {
                 self.rendering_widget.show(
@@ -174,12 +175,6 @@ pub struct Controller {
 
     viewport: Rect,
     hovered: bool,
-}
-
-impl Default for Controller {
-    fn default() -> Self {
-        Self::new()
-    }
 }
 
 impl Controller {
@@ -269,6 +264,7 @@ impl Controller {
     pub fn ui(
         &mut self,
         ui: &mut Ui,
+        gpu: &Gpu,
         asset: &mut Asset,
         scale: f32,
         hdr_headroom_limit: Option<f32>,
@@ -342,6 +338,7 @@ impl Controller {
                 ui.take_available_width();
 
                 let mut viewer = ControllerTabViewer {
+                    gpu,
                     asset: &mut *asset,
                     camera: &mut self.camera,
                     settings: &mut self.settings,
