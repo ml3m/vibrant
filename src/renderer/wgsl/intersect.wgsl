@@ -36,9 +36,8 @@ fn capsule_intersection(ro: vec3<f32>, rd: vec3<f32>, pa: vec3<f32>, pb: vec3<f3
 }
 
 // https://iquilezles.org/articles/intersectors/
-// Rounded cone intersection (iRoundedCone) - ORIGINAL QUILEZ EQUATION
+// Rounded cone intersection (iRoundedCone)
 // Returns vec4<f32>(t, normal) for hit, vec4<f32>(1e6, 0, 0, 0) for miss.
-// Direct translation from GLSL, preserving all original logic and conditions.
 // Miss sentinel changed to 1e6 (matching old capsule_intersection) so that
 // valid negative intersections are distinguishable from misses.
 fn iRoundedCone(ro: vec3<f32>, rd: vec3<f32>, pa: vec3<f32>, pb: vec3<f32>, ra: f32, rb: f32) -> vec4<f32> {
@@ -59,47 +58,29 @@ fn iRoundedCone(ro: vec3<f32>, rd: vec3<f32>, pa: vec3<f32>, pb: vec3<f32>, ra: 
     let k2 = d2 - m2 * m2;
     let k1 = d2 * m3 - m1 * m2 + m2 * rr * ra;
     let k0 = d2 * m5 - m1 * m1 + m1 * rr * ra * 2.0 - m0 * ra * ra;
-    var h = k1 * k1 - k0 * k2;
+    let h = k1 * k1 - k0 * k2;
 
-    // Original: early exit if discriminant negative
-    if (h < 0.0) {
-        return vec4<f32>(1e6, 0.0, 0.0, 0.0);
+    if (h >= 0.0 && abs(k2) > 1e-6 * m0) {
+        let t = (-sqrt(h) - k1) / k2;
+        let y = m1 - ra * rr + t * m2;
+        if (y > 0.0 && y < d2) {
+            return vec4<f32>(t, normalize(d2 * (oa + t * rd) - ba * y));
+        }
     }
 
-    // Original: body intersection (no k2 guard, no negative t check, early return)
-    let t = (-sqrt(h) - k1) / k2;
-    let y = m1 - ra * rr + t * m2;
-
-    if (y > 0.0 && y < d2) {
-        // Original has this check commented out: if (t > 0.0)
-        return vec4<f32>(t, normalize(d2 * (oa + t * rd) - ba * y));
-    }
-
-    // Original: cap intersections
+    // Both endpoint spheres can overlap in projection. Keep the nearer entry.
+    var hit = vec4<f32>(1e6, 0.0, 0.0, 0.0);
     let h1 = m3 * m3 - m5 + ra * ra;
     let h2 = m6 * m6 - m7 + rb * rb;
-
-    // Original: if both caps miss
-    if (max(h1, h2) < 0.0) {
-        return vec4<f32>(1e6, 0.0, 0.0, 0.0);
-    }
-
-    // Original: cap at pa (radius ra)
-    if (h1 > 0.0) {
+    if (h1 >= 0.0) {
         let t = -m3 - sqrt(h1);
-        // Original condition: t < 1e20 (the large initial value)
-        if (t < 1e20) {
-            return vec4<f32>(t, normalize(oa + t * rd));
-        }
+        hit = vec4<f32>(t, normalize(oa + t * rd));
     }
-
-    // Original: cap at pb (radius rb)
-    if (h2 > 0.0) {
+    if (h2 >= 0.0) {
         let t = -m6 - sqrt(h2);
-        if (t < 1e20) {
-            return vec4<f32>(t, normalize(ob + t * rd));
+        if (t < hit.x) {
+            hit = vec4<f32>(t, normalize(ob + t * rd));
         }
     }
-
-    return vec4<f32>(1e6, 0.0, 0.0, 0.0);
+    return hit;
 }
