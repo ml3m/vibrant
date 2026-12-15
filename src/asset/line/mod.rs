@@ -147,7 +147,7 @@ pub struct LineBuffer {
     original_scalars: Vec<Option<Vec<f32>>>,
 
     // Original radius taper values preserved for restoration after reset.
-    // Contains the original per-vertex radius scales.
+    // Contains the per-vertex radius_scale values computed from USE_TAPER/REVERSE_TAPER.
     original_radius_scale: Vec<f32>,
 
     // Current vertex data on CPU (for rendering when single-streamline mode is active),
@@ -305,21 +305,39 @@ impl LineBuffer {
         // This is the total across all LineFiles, computed from line_file_streamline_counts
         let original_n_streamlines = line_file_streamline_counts.last().copied().unwrap_or(0);
 
-        let radius_values: Vec<f32> = files
-            .iter()
-            .flat_map(|file| {
-                file.lines().iter().flat_map(|line| {
-                    let n = line.len();
-                    (0..n).map(move |i| {
-                        if n <= 1 {
-                            1.0f32
-                        } else {
-                            0.2f32 + 2.3f32 * (i as f32 / (n - 1) as f32)
-                        }
-                    })
-                })
-            })
-            .collect();
+        // Toggle: true = per-streamline taper, false = uniform 1.0
+        const USE_TAPER: bool = true;
+        // Toggle: true = reverse taper direction (3.0 -> 0.2), false = normal (0.2 -> 3.0)
+        const REVERSE_TAPER: bool = false;
+
+        let radius_values = if USE_TAPER {
+            // Per-streamline taper using line_starts for iteration
+            let mut values = vec![1.0f32; n_vertices as usize];
+            for i in 0..line_starts.len().saturating_sub(1) {
+                let start = line_starts[i] as usize;
+                let end = line_starts[i + 1] as usize;
+                let n = end - start;
+                if n == 0 {
+                    continue;
+                }
+                if n == 1 {
+                    values[start] = 1.0;
+                    continue;
+                }
+                for j in 0..n {
+                    let t = j as f32 / (n - 1) as f32;
+                    let scale = if REVERSE_TAPER {
+                        3.0 - 2.8 * t
+                    } else {
+                        0.2 + 2.8 * t
+                    };
+                    values[start + j] = scale;
+                }
+            }
+            values
+        } else {
+            vec![1.0f32; n_vertices as usize]
+        };
 
         // Preserve original radius values for restoration after selection reset
         let original_radius_scale = radius_values.clone();
